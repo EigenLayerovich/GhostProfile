@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build & packaging outputs
+dist/
+release/
+build/
+
+# Local runtime databases, keys & profile sessions
+.ghostprofile-data/
+server/data/
+*.db
+*.db-wal
+*.db-shm
+.master.key
+.master.local.key
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & OS clutter
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
