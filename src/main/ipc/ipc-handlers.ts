@@ -1,9 +1,12 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import path from 'node:path';
 import type {
+  AccountVault,
   AppSettings,
+  BookmarkEntry,
   BulkEditInput,
   CookieRobotInput,
+  ExtensionScope,
   MassCreateInput,
   OSPlatform,
   PlanId,
@@ -29,9 +32,10 @@ import {
   massCreateProfiles,
   permanentlyDeleteProfile,
   restoreProfile,
+  saveAccountVault,
   updateProfile,
 } from '../db/profiles-repo';
-import { createGroup, deleteGroup, listGroups } from '../db/groups-repo';
+import { createGroup, deleteGroup, listGroups, updateGroupBookmarks } from '../db/groups-repo';
 import {
   bulkImportProxies,
   createProxy,
@@ -45,14 +49,18 @@ import {
   addExtensionFromPath,
   deleteExtension,
   listExtensions,
+  setExtensionScope,
   toggleExtension,
 } from '../db/extensions-repo';
 import { deleteRpaScript, listRpaScripts, saveRpaScript } from '../db/rpa-repo';
 import { getSettings, updateSettings } from '../db/settings-repo';
 import { checkProxyConnectivity } from '../proxy/proxy-checker';
+import { proxyHealthMonitor, rotateProxyIp } from '../proxy/proxy-monitor';
 import { browserManager } from '../browser/browser-launcher';
 import { exportCookiesForProfile, importCookiesForProfile } from '../browser/cookie-tools';
+import { exportProfileToBundle, importProfileFromBundle } from '../browser/profile-transfer';
 import { tileRunningBrowserWindows } from '../browser/window-tiler';
+import { getSystemTelemetry } from '../system/telemetry';
 import {
   downloadBuiltInKernel,
   getBuiltInKernelInfo,
@@ -100,6 +108,10 @@ export function registerIpcHandlers(): void {
   appUpdater.on('status-changed', (status) => {
     broadcast('ghost:updater-status', status);
   });
+  proxyHealthMonitor.on('alert', (alert) => {
+    broadcast('ghost:proxy-health-alert', alert);
+  });
+  proxyHealthMonitor.configure();
 
   // --- Auth & Subscription Billing ---
   ipcMain.handle('auth:getState', () => authManager.getState());
@@ -127,6 +139,33 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('profiles:update', (_e, id: string, input: Partial<ProfileInput>) =>
     updateProfile(id, input)
   );
+  ipcMain.handle('profiles:saveVault', (_e, profileId: string, vault: AccountVault | null) =>
+    saveAccountVault(profileId, vault)
+  );
+  ipcMain.handle('profiles:exportBundle', async (_e, profileId: string, passphrase?: string) => {
+    const profile = getProfileById(profileId);
+    if (!profile) throw new Error(`Profile not found: ${profileId}`);
+    const safeName = profile.name.replace(/[^a-z0-9-_]+/gi, '_');
+    const res = await dialog.showSaveDialog({
+      title: `Export Encrypted Profile Bundle — ${profile.name}`,
+      defaultPath: `${safeName}.gpzip`,
+      filters: [{ name: 'GhostProfile Bundle (*.gpzip)', extensions: ['gpzip'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    exportProfileToBundle(profileId, res.filePath, passphrase);
+    return { canceled: false, filePath: res.filePath };
+  });
+  ipcMain.handle('profiles:importBundle', async (_e, passphrase?: string) => {
+    authManager.assertCanCreateProfiles(1);
+    const res = await dialog.showOpenDialog({
+      title: 'Import Encrypted GhostProfile Bundle (.gpzip)',
+      properties: ['openFile'],
+      filters: [{ name: 'GhostProfile Bundle (*.gpzip)', extensions: ['gpzip'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    const imported = importProfileFromBundle(res.filePaths[0], passphrase);
+    return { canceled: false, profile: imported };
+  });
   ipcMain.handle('profiles:bulkEdit', (_e, input: BulkEditInput) => bulkEditProfiles(input));
   ipcMain.handle('profiles:clone', (_e, id: string) => {
     authManager.assertCanCreateProfiles(1);
@@ -190,11 +229,19 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('extensions:toggle', (_e, id: string, enabled: boolean) =>
     toggleExtension(id, enabled)
   );
+  ipcMain.handle(
+    'extensions:setScope',
+    (_e, id: string, scope: ExtensionScope, scopeIds: string[]) =>
+      setExtensionScope(id, scope, scopeIds)
+  );
   ipcMain.handle('extensions:delete', (_e, id: string) => ({ deleted: deleteExtension(id) }));
 
   // --- Groups ---
   ipcMain.handle('groups:list', () => listGroups());
   ipcMain.handle('groups:create', (_e, name: string, color: string) => createGroup(name, color));
+  ipcMain.handle('groups:updateBookmarks', (_e, id: string, bookmarks: BookmarkEntry[]) =>
+    updateGroupBookmarks(id, bookmarks)
+  );
   ipcMain.handle('groups:delete', (_e, id: string) => ({ deleted: deleteGroup(id) }));
 
   // --- Proxies ---
@@ -214,6 +261,7 @@ export function registerIpcHandlers(): void {
     saveProxyCheckResult(proxy.id, result);
     return result;
   });
+  ipcMain.handle('proxies:rotate', (_e, id: string) => rotateProxyIp(id));
   ipcMain.handle('proxies:checkDirect', async (_e, input: ProxyInput) =>
     checkProxyConnectivity(input)
   );
@@ -292,6 +340,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('settings:get', () => getSettings());
   ipcMain.handle('settings:update', async (_e, partial: Partial<AppSettings>) => {
     const updated = updateSettings(partial);
+    proxyHealthMonitor.configure();
     if (updated.localApiEnabled) {
       await localApiServer.start(updated.localApiPort).catch(() => {});
     } else {
@@ -299,6 +348,9 @@ export function registerIpcHandlers(): void {
     }
     return updated;
   });
+  ipcMain.handle('system:telemetry', () =>
+    getSystemTelemetry(browserManager.listRunning().length)
+  );
   ipcMain.handle('kernel:info', () => getBuiltInKernelInfo());
   ipcMain.handle(
     'kernel:download',

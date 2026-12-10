@@ -57,6 +57,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [proxyId, setProxyId] = useState<string>('');
   const [autoMatchProxyGeo, setAutoMatchProxyGeo] = useState(true);
   const [startupUrl, setStartupUrl] = useState(defaultStartupUrl);
+  const [bookmarksText, setBookmarksText] = useState('');
   const [fp, setFp] = useState<FingerprintConfig>(() => generateCoherentFingerprint('Windows'));
 
   useEffect(() => {
@@ -70,6 +71,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setProxyId(editingProfile.proxyId ?? '');
       setAutoMatchProxyGeo(editingProfile.autoMatchProxyGeo);
       setStartupUrl(editingProfile.startupUrl);
+      setBookmarksText(
+        (editingProfile.bookmarks || []).map((b) => `${b.name} | ${b.url}`).join('\n')
+      );
       setFp({ ...editingProfile.fingerprint });
     } else {
       setName(`Profile ${Math.floor(1000 + Math.random() * 9000)}`);
@@ -79,6 +83,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setProxyId('');
       setAutoMatchProxyGeo(true);
       setStartupUrl(defaultStartupUrl);
+      setBookmarksText('');
       setFp(generateCoherentFingerprint());
     }
   }, [open, editingProfile, groups, defaultStartupUrl]);
@@ -122,6 +127,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean);
+      const bookmarks = bookmarksText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [left, right] = line.includes('|') ? line.split('|') : ['', line];
+          const url = (right || left).trim();
+          const label = right ? left.trim() : url;
+          return { name: label || url, url };
+        })
+        .filter((b) => /^https?:\/\//i.test(b.url));
       await onSave(
         {
           name: name.trim() || 'Untitled Profile',
@@ -131,6 +147,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           proxyId: proxyId || null,
           autoMatchProxyGeo,
           startupUrl: startupUrl.trim() || defaultStartupUrl,
+          bookmarks,
           fingerprint: fp,
         },
         editingProfile?.id
@@ -322,6 +339,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               />
             </div>
 
+            <div>
+              <label className="block text-slate-400 mb-1 font-medium">
+                Starter Bookmarks Bar (optional, one per line: `Title | https://url.com`)
+              </label>
+              <textarea
+                rows={2}
+                value={bookmarksText}
+                onChange={(e) => setBookmarksText(e.target.value)}
+                placeholder="Ads Manager | https://adsmanager.facebook.com"
+                className="w-full rounded-lg bg-[#0b0e14] border border-slate-700/80 px-3 py-2 font-mono text-[11px] text-slate-100 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
             {/* Coherent Fingerprint Quick Summary */}
             <div className="rounded-lg border border-indigo-500/20 bg-indigo-950/20 p-3 grid grid-cols-3 gap-2 text-[11px]">
               <div>
@@ -355,6 +385,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <option value="Windows">Windows</option>
                   <option value="macOS">macOS</option>
                   <option value="Linux">Linux</option>
+                  <option value="Android">Android (Mobile)</option>
+                  <option value="iOS">iOS / iPhone (Mobile)</option>
                 </select>
               </div>
               <div>

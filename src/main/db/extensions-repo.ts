@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { v4 as uuidv4 } from 'uuid';
-import type { ExtensionRecord } from '@shared/types';
+import type { ExtensionRecord, ExtensionScope } from '@shared/types';
 import { getDataDir, getDb } from './database';
 
 interface ExtensionRow {
@@ -13,10 +13,13 @@ interface ExtensionRow {
   description: string;
   path: string;
   enabled: number;
+  scope?: string;
+  scope_ids_json?: string;
   created_at: string;
 }
 
 function mapExt(row: ExtensionRow): ExtensionRecord {
+  const scope = (row.scope === 'groups' || row.scope === 'profiles' ? row.scope : 'global') as ExtensionScope;
   return {
     id: row.id,
     name: row.name,
@@ -24,6 +27,8 @@ function mapExt(row: ExtensionRow): ExtensionRecord {
     description: row.description,
     path: row.path,
     enabled: row.enabled === 1,
+    scope,
+    scopeIds: JSON.parse(row.scope_ids_json || '[]') as string[],
     createdAt: row.created_at,
   };
 }
@@ -89,10 +94,37 @@ export function listExtensions(): ExtensionRecord[] {
   return rows.map(mapExt);
 }
 
-export function listEnabledExtensionPaths(): string[] {
+export function listEnabledExtensionPaths(context?: { profileId?: string; groupId?: string | null }): string[] {
   return listExtensions()
-    .filter((e) => e.enabled && fs.existsSync(path.join(e.path, 'manifest.json')))
+    .filter((e) => {
+      if (!e.enabled || !fs.existsSync(path.join(e.path, 'manifest.json'))) return false;
+      if (!context || e.scope === 'global') return true;
+      if (e.scope === 'groups') {
+        return Boolean(context.groupId && e.scopeIds.includes(context.groupId));
+      }
+      if (e.scope === 'profiles') {
+        return Boolean(context.profileId && e.scopeIds.includes(context.profileId));
+      }
+      return true;
+    })
     .map((e) => e.path);
+}
+
+export function setExtensionScope(
+  id: string,
+  scope: ExtensionScope,
+  scopeIds: string[]
+): ExtensionRecord {
+  const db = getDb();
+  const cleanIds = scope === 'global' ? [] : Array.from(new Set(scopeIds.filter(Boolean)));
+  db.prepare('UPDATE extensions SET scope = ?, scope_ids_json = ? WHERE id = ?').run(
+    scope,
+    JSON.stringify(cleanIds),
+    id
+  );
+  const row = db.prepare('SELECT * FROM extensions WHERE id = ?').get(id) as ExtensionRow | undefined;
+  if (!row) throw new Error(`Extension not found: ${id}`);
+  return mapExt(row);
 }
 
 export async function addExtensionFromPath(sourcePath: string): Promise<ExtensionRecord> {

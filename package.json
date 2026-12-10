@@ -1,7 +1,7 @@
 {
   "name": "ghostprofile",
   "version": "0.1.0",
-  "description": "GhostProfile — Antidetect Browser Desktop Application",
+  "description": "GhostProfile — Multi-Profile Workspace Browser",
   "author": "GhostProfile",
   "main": "dist/main/index.cjs",
   "private": true,
@@ -31,6 +31,13 @@
       "output": "release",
       "buildResources": "build"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "EigenLayerovich",
+        "repo": "GhostProfile"
+      }
+    ],
     "files": [
       "dist/**/*",
       "build/icon.png",

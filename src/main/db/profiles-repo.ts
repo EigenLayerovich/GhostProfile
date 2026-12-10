@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import type {
+  AccountVault,
+  BookmarkEntry,
   BulkEditInput,
   FingerprintConfig,
   MassCreateInput,
@@ -10,7 +12,13 @@ import type {
   ProxyRecord,
 } from '@shared/types';
 import { generateCoherentFingerprint, hashSeed } from '@shared/fingerprint-presets';
-import { decryptPayload, encryptPayload, getDb } from './database';
+import {
+  decryptPayload,
+  decryptSecretField,
+  encryptPayload,
+  encryptSecretField,
+  getDb,
+} from './database';
 import { listProxies } from './proxies-repo';
 
 interface ProfileRow {
@@ -25,11 +33,39 @@ interface ProfileRow {
   auto_match_proxy_geo: number;
   fingerprint_json: string;
   startup_url: string;
+  bookmarks_json?: string;
+  account_vault_enc?: string | null;
   encrypted_cookies: string | null;
   deleted_at: string | null;
   last_opened_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+function decodeVault(enc: string | null | undefined): AccountVault | null {
+  if (!enc) return null;
+  try {
+    const plain = decryptSecretField(enc);
+    if (!plain) return null;
+    return JSON.parse(plain) as AccountVault;
+  } catch {
+    return null;
+  }
+}
+
+function encodeVault(vault: AccountVault | null | undefined): string | null {
+  if (!vault) return null;
+  const hasAny = Boolean(
+    vault.platform?.trim() ||
+      vault.username?.trim() ||
+      vault.email?.trim() ||
+      vault.password?.trim() ||
+      vault.recoveryEmail?.trim() ||
+      vault.totpSecret?.trim() ||
+      vault.notes?.trim()
+  );
+  if (!hasAny) return null;
+  return encryptSecretField(JSON.stringify(vault));
 }
 
 function mapProfile(row: ProfileRow): ProfileRecord {
@@ -45,6 +81,8 @@ function mapProfile(row: ProfileRow): ProfileRecord {
     autoMatchProxyGeo: row.auto_match_proxy_geo === 1,
     fingerprint: JSON.parse(row.fingerprint_json) as FingerprintConfig,
     startupUrl: row.startup_url || 'https://browserleaks.com/javascript',
+    bookmarks: JSON.parse(row.bookmarks_json || '[]') as BookmarkEntry[],
+    accountVault: decodeVault(row.account_vault_enc),
     hasEncryptedSession: Boolean(row.encrypted_cookies),
     deletedAt: row.deleted_at ?? null,
     lastOpenedAt: row.last_opened_at,
@@ -104,8 +142,8 @@ export function createProfile(input: ProfileInput): ProfileRecord {
   db.prepare(
     `INSERT INTO profiles (
       id, name, group_id, tags_json, notes, proxy_id, auto_match_proxy_geo,
-      fingerprint_json, startup_url, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      fingerprint_json, startup_url, bookmarks_json, account_vault_enc, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     name,
@@ -116,6 +154,8 @@ export function createProfile(input: ProfileInput): ProfileRecord {
     input.autoMatchProxyGeo === false ? 0 : 1,
     JSON.stringify(fp),
     input.startupUrl || 'https://browserleaks.com/javascript',
+    JSON.stringify(input.bookmarks ?? []),
+    encodeVault(input.accountVault),
     now,
     now
   );
@@ -138,11 +178,14 @@ export function updateProfile(id: string, input: Partial<ProfileInput>): Profile
     input.autoMatchProxyGeo !== undefined ? input.autoMatchProxyGeo : existing.autoMatchProxyGeo;
   const fingerprint = input.fingerprint ?? existing.fingerprint;
   const startupUrl = input.startupUrl ?? existing.startupUrl;
+  const bookmarks = input.bookmarks !== undefined ? input.bookmarks : existing.bookmarks;
+  const vault = input.accountVault !== undefined ? input.accountVault : existing.accountVault;
 
   db.prepare(
     `UPDATE profiles SET
       name = ?, group_id = ?, tags_json = ?, notes = ?, proxy_id = ?,
-      auto_match_proxy_geo = ?, fingerprint_json = ?, startup_url = ?, updated_at = ?
+      auto_match_proxy_geo = ?, fingerprint_json = ?, startup_url = ?,
+      bookmarks_json = ?, account_vault_enc = ?, updated_at = ?
      WHERE id = ?`
   ).run(
     name,
@@ -153,11 +196,17 @@ export function updateProfile(id: string, input: Partial<ProfileInput>): Profile
     autoMatch ? 1 : 0,
     JSON.stringify(fingerprint),
     startupUrl,
+    JSON.stringify(bookmarks),
+    encodeVault(vault),
     now,
     id
   );
 
   return getProfileById(id)!;
+}
+
+export function saveAccountVault(profileId: string, vault: AccountVault | null): ProfileRecord {
+  return updateProfile(profileId, { accountVault: vault });
 }
 
 export function cloneProfile(id: string): ProfileRecord {
@@ -394,10 +443,19 @@ export function massCreateProfiles(input: MassCreateInput): {
   }
 
   const pickOs = (idx: number): OSPlatform => {
-    if (input.osStrategy === 'Windows' || input.osStrategy === 'macOS' || input.osStrategy === 'Linux') {
+    if (
+      input.osStrategy === 'Windows' ||
+      input.osStrategy === 'macOS' ||
+      input.osStrategy === 'Linux' ||
+      input.osStrategy === 'Android' ||
+      input.osStrategy === 'iOS'
+    ) {
       return input.osStrategy;
     }
     const rnd = crypto.randomBytes(1)[0];
+    if (input.osStrategy === 'mobile_all') {
+      return (rnd + idx) % 100 < 55 ? 'Android' : 'iOS';
+    }
     if (input.osStrategy === 'mixed_win_mac') {
       // Realistic ~68% Windows / ~32% macOS distribution
       return (rnd + idx) % 100 < 68 ? 'Windows' : 'macOS';

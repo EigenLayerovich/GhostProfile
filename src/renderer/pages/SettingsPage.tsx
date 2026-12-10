@@ -73,6 +73,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [stealthNoCdpMode, setStealthNoCdpMode] = useState(true);
   const [verifyProxyBeforeLaunch, setVerifyProxyBeforeLaunch] = useState(true);
   const [updateFeedUrl, setUpdateFeedUrl] = useState('');
+  const [batchLaunchDelayMs, setBatchLaunchDelayMs] = useState('1500');
+  const [ramWarningThresholdPercent, setRamWarningThresholdPercent] = useState('85');
+  const [proxyHealthCheckIntervalMin, setProxyHealthCheckIntervalMin] = useState('0');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<TeamRole>('operator');
   const [syncBusy, setSyncBusy] = useState(false);
@@ -89,6 +92,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setStealthNoCdpMode(settings.stealthNoCdpMode);
     setVerifyProxyBeforeLaunch(settings.verifyProxyBeforeLaunch ?? true);
     setUpdateFeedUrl(settings.updateFeedUrl ?? '');
+    setBatchLaunchDelayMs(String(settings.batchLaunchDelayMs ?? 1500));
+    setRamWarningThresholdPercent(String(settings.ramWarningThresholdPercent ?? 85));
+    setProxyHealthCheckIntervalMin(String(settings.proxyHealthCheckIntervalMin ?? 0));
   }, [settings]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -105,6 +111,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         stealthNoCdpMode,
         verifyProxyBeforeLaunch,
         updateFeedUrl: updateFeedUrl.trim(),
+        batchLaunchDelayMs: Math.max(0, Number(batchLaunchDelayMs) || 0),
+        ramWarningThresholdPercent: Math.min(98, Math.max(50, Number(ramWarningThresholdPercent) || 85)),
+        proxyHealthCheckIntervalMin: Math.max(0, Number(proxyHealthCheckIntervalMin) || 0),
       });
     } finally {
       setSaving(false);
@@ -382,6 +391,65 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               />
               <span>Enable Local REST API Server</span>
             </label>
+          </div>
+        </section>
+
+        {/* Batch Launch Guardrails & Background Proxy Monitor */}
+        <section className="rounded-xl border border-slate-800 bg-[#101520] p-4 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            Batch Launch Guardrails &amp; Proxy Health Monitor
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-slate-400 mb-1 font-medium">
+                Batch Launch Delay (ms)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={15000}
+                step={250}
+                value={batchLaunchDelayMs}
+                onChange={(e) => setBatchLaunchDelayMs(e.target.value)}
+                className="w-full rounded-lg bg-[#0b0e14] border border-slate-700/80 px-3 py-2 font-mono text-slate-100"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Stagger delay between profiles when launching multiple windows.
+              </p>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1 font-medium">
+                RAM Guardrail Threshold (%)
+              </label>
+              <input
+                type="number"
+                min={50}
+                max={98}
+                value={ramWarningThresholdPercent}
+                onChange={(e) => setRamWarningThresholdPercent(e.target.value)}
+                className="w-full rounded-lg bg-[#0b0e14] border border-slate-700/80 px-3 py-2 font-mono text-slate-100"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Pauses batch launches &amp; warns when host memory exceeds limit.
+              </p>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1 font-medium">
+                Auto Proxy Check (min)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={1440}
+                value={proxyHealthCheckIntervalMin}
+                onChange={(e) => setProxyHealthCheckIntervalMin(e.target.value)}
+                className="w-full rounded-lg bg-[#0b0e14] border border-slate-700/80 px-3 py-2 font-mono text-slate-100"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                0 = manual only; e.g. 30 alerts you if rented proxies expire/drop.
+              </p>
+            </div>
           </div>
         </section>
 

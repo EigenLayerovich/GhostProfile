@@ -267,7 +267,10 @@ export const MassCreateModal: React.FC<MassCreateModalProps> = ({
               <option value="Windows">Windows Only (NVIDIA / Intel / AMD)</option>
               <option value="macOS">macOS Only (Apple M1–M4)</option>
               <option value="Linux">Linux Only (Mesa / AMD / NVIDIA)</option>
-              <option value="all">All OS (Windows + macOS + Linux)</option>
+              <option value="Android">Android Mobile Only (Galaxy / Pixel)</option>
+              <option value="iOS">iOS Mobile Only (iPhone)</option>
+              <option value="mobile_all">Mobile Mix (Android + iOS)</option>
+              <option value="all">All Desktop OS (Windows + macOS + Linux)</option>
             </select>
           </div>
 

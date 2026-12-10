@@ -4,6 +4,7 @@ import type {
   CookieRobotLog,
   GhostApi,
   KernelDownloadProgress,
+  ProxyHealthAlert,
   RunningProfileInfo,
   RpaRunLog,
   SyncState,
@@ -17,6 +18,10 @@ const ghostApi: GhostApi = {
   getProfile: (id) => ipcRenderer.invoke('profiles:get', id),
   createProfile: (input) => ipcRenderer.invoke('profiles:create', input),
   updateProfile: (id, input) => ipcRenderer.invoke('profiles:update', id, input),
+  saveAccountVault: (profileId, vault) => ipcRenderer.invoke('profiles:saveVault', profileId, vault),
+  exportProfileBundle: (profileId, passphrase) =>
+    ipcRenderer.invoke('profiles:exportBundle', profileId, passphrase),
+  importProfileBundle: (passphrase) => ipcRenderer.invoke('profiles:importBundle', passphrase),
   bulkEditProfiles: (input) => ipcRenderer.invoke('profiles:bulkEdit', input),
   cloneProfile: (id) => ipcRenderer.invoke('profiles:clone', id),
   deleteProfile: (id) => ipcRenderer.invoke('profiles:delete', id),
@@ -36,11 +41,15 @@ const ghostApi: GhostApi = {
   pickAndAddExtension: () => ipcRenderer.invoke('extensions:pickAndAdd'),
   addExtensionFromPath: (sourcePath) => ipcRenderer.invoke('extensions:addFromPath', sourcePath),
   toggleExtension: (id, enabled) => ipcRenderer.invoke('extensions:toggle', id, enabled),
+  setExtensionScope: (id, scope, scopeIds) =>
+    ipcRenderer.invoke('extensions:setScope', id, scope, scopeIds),
   deleteExtension: (id) => ipcRenderer.invoke('extensions:delete', id),
 
   // Groups
   listGroups: () => ipcRenderer.invoke('groups:list'),
   createGroup: (name, color) => ipcRenderer.invoke('groups:create', name, color),
+  updateGroupBookmarks: (id, bookmarks) =>
+    ipcRenderer.invoke('groups:updateBookmarks', id, bookmarks),
   deleteGroup: (id) => ipcRenderer.invoke('groups:delete', id),
 
   // Proxies
@@ -51,6 +60,7 @@ const ghostApi: GhostApi = {
   bulkImportProxies: (rawLines, defaultProtocol) =>
     ipcRenderer.invoke('proxies:bulkImport', rawLines, defaultProtocol),
   checkProxy: (id) => ipcRenderer.invoke('proxies:check', id),
+  rotateProxyIp: (id) => ipcRenderer.invoke('proxies:rotate', id),
   checkProxyDirect: (input) => ipcRenderer.invoke('proxies:checkDirect', input),
   applyProxyGeoToProfile: (profileId, proxyId) =>
     ipcRenderer.invoke('proxies:applyGeoToProfile', profileId, proxyId),
@@ -83,6 +93,7 @@ const ghostApi: GhostApi = {
   // Settings & System
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (partial) => ipcRenderer.invoke('settings:update', partial),
+  getSystemTelemetry: () => ipcRenderer.invoke('system:telemetry'),
   getKernelInfo: () => ipcRenderer.invoke('kernel:info'),
   downloadBuiltInKernel: (flavor) => ipcRenderer.invoke('kernel:download', flavor),
   removeBuiltInKernel: () => ipcRenderer.invoke('kernel:remove'),
@@ -135,6 +146,11 @@ const ghostApi: GhostApi = {
     const handler = (_e: Electron.IpcRendererEvent, data: UpdaterStatus) => cb(data);
     ipcRenderer.on('ghost:updater-status', handler);
     return () => ipcRenderer.removeListener('ghost:updater-status', handler);
+  },
+  onProxyHealthAlert: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, data: ProxyHealthAlert) => cb(data);
+    ipcRenderer.on('ghost:proxy-health-alert', handler);
+    return () => ipcRenderer.removeListener('ghost:proxy-health-alert', handler);
   },
 };
 

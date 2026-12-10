@@ -25,6 +25,8 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({
   const [port, setPort] = useState('8080');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [rotationUrl, setRotationUrl] = useState('');
+  const [expiresAt, setExpiresAt] = useState('');
   const [quickPaste, setQuickPaste] = useState('');
   const [bulkLines, setBulkLines] = useState('');
   const [testing, setTesting] = useState(false);
@@ -43,6 +45,8 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({
       setPort(String(editingProxy.port));
       setUsername(editingProxy.username);
       setPassword(editingProxy.password);
+      setRotationUrl(editingProxy.rotationUrl || '');
+      setExpiresAt(editingProxy.expiresAt ? editingProxy.expiresAt.slice(0, 10) : '');
     } else {
       setMode('single');
       setName('');
@@ -51,6 +55,8 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({
       setPort('8080');
       setUsername('');
       setPassword('');
+      setRotationUrl('');
+      setExpiresAt('');
       setBulkLines('');
     }
   }, [open, editingProxy]);
@@ -127,6 +133,8 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({
             port: Number(port),
             username: username.trim(),
             password: password.trim(),
+            rotationUrl: rotationUrl.trim(),
+            expiresAt: expiresAt ? new Date(`${expiresAt}T23:59:59Z`).toISOString() : null,
           },
           editingProxy?.id
         );
@@ -287,6 +295,30 @@ export const ProxyModal: React.FC<ProxyModalProps> = ({
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  className="w-full rounded-lg bg-[#0b0e14] border border-slate-700/80 px-3 py-2 font-mono text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <label className="block text-slate-400 mb-1 font-medium">
+                  IP Rotation URL (optional — for 4G/5G mobile proxies)
+                </label>
+                <input
+                  type="url"
+                  value={rotationUrl}
+                  onChange={(e) => setRotationUrl(e.target.value)}
+                  placeholder="https://provider.com/api/changeip?key=..."
+                  className="w-full rounded-lg bg-[#0b0e14] border border-slate-700/80 px-3 py-2 font-mono text-[11px] text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1 font-medium">Expires On (optional)</label>
+                <input
+                  type="date"
+                  value={expiresAt}
+                  onChange={(e) => setExpiresAt(e.target.value)}
                   className="w-full rounded-lg bg-[#0b0e14] border border-slate-700/80 px-3 py-2 font-mono text-slate-100"
                 />
               </div>

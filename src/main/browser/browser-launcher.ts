@@ -12,6 +12,7 @@ import {
   markProfileOpened,
   saveEncryptedCookies,
 } from '../db/profiles-repo';
+import { getGroupById } from '../db/groups-repo';
 import { getProxyById, saveProxyCheckResult } from '../db/proxies-repo';
 import { getSettings } from '../db/settings-repo';
 import { type ActiveProxyBridge, createLocalProxyBridge } from '../proxy/proxy-bridge';
@@ -21,7 +22,9 @@ import { detectKernelFlavor } from './kernel-manager';
 import {
   applyFingerprintToCdpSession,
   buildChromiumLaunchArgs,
+  writeChromiumBookmarks,
 } from './fingerprint-injector';
+import { extractZeroCdpChromiumCookies } from './zero-cdp-cookies';
 
 export interface ActiveBrowserSession {
   info: RunningProfileInfo;
@@ -188,6 +191,15 @@ class BrowserManager extends EventEmitter {
       const userDataDir = path.join(settings.profilesDataDir, profile.id);
       fs.mkdirSync(userDataDir, { recursive: true });
 
+      // Inject Group default bookmarks + Profile bookmarks natively into Chromium Bookmarks bar
+      const groupBookmarks = profile.groupId ? getGroupById(profile.groupId)?.defaultBookmarks ?? [] : [];
+      const mergedBookmarks = [...groupBookmarks, ...(profile.bookmarks || [])];
+      if (mergedBookmarks.length > 0) {
+        try {
+          writeChromiumBookmarks(userDataDir, mergedBookmarks);
+        } catch {}
+      }
+
       // Resolve effective fingerprint & fail-safe verify assigned proxy before launch
       const effectiveFingerprint: FingerprintConfig = { ...profile.fingerprint };
       if (profile.proxyId) {
@@ -234,6 +246,7 @@ class BrowserManager extends EventEmitter {
         const debugPort = useZeroCdpStealth ? null : await getFreePort();
         const args = buildChromiumLaunchArgs({
           profileId: profile.id,
+          groupId: profile.groupId,
           fingerprint: effectiveFingerprint,
           userDataDir,
           debugPort,
@@ -292,6 +305,7 @@ class BrowserManager extends EventEmitter {
       const debugPort = await getFreePort();
       const args = buildChromiumLaunchArgs({
         profileId: profile.id,
+        groupId: profile.groupId,
         fingerprint: effectiveFingerprint,
         userDataDir,
         debugPort,
@@ -438,6 +452,28 @@ class BrowserManager extends EventEmitter {
 
     if (session.proxyBridge) {
       await session.proxyBridge.close().catch(() => {});
+    }
+
+    // Zero-CDP Cookie Sync: read & decrypt Chromium's on-disk Network/Cookies SQLite DB
+    // into GhostProfile's encrypted SQLite vault so Cookie Modal & Cloud Sync stay up to date!
+    if (!session.browser) {
+      try {
+        const settings = getSettings();
+        if (settings.encryptSessionBackups) {
+          const synced = extractZeroCdpChromiumCookies(session.info.userDataDir);
+          if (synced.length > 0) {
+            const existing = loadEncryptedCookies(profileId) || [];
+            const mergedMap = new Map<string, unknown>();
+            for (const c of existing as Array<{ domain?: string; path?: string; name?: string }>) {
+              mergedMap.set(`${c.domain || ''}|${c.path || '/'}|${c.name || ''}`, c);
+            }
+            for (const c of synced) {
+              mergedMap.set(`${c.domain}|${c.path}|${c.name}`, c);
+            }
+            saveEncryptedCookies(profileId, Array.from(mergedMap.values()));
+          }
+        }
+      } catch {}
     }
 
     this.emitRunningChanged();
