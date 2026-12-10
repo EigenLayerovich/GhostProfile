@@ -1,7 +1,7 @@
 import type { PlanId, PlanLimits } from './plans';
 export type { PlanId, PlanLimits };
 
-export type OSPlatform = 'Windows' | 'macOS' | 'Linux';
+export type OSPlatform = 'Windows' | 'macOS' | 'Linux' | 'Android' | 'iOS';
 
 export type WebRTCMode = 'Disabled' | 'Altered' | 'Real';
 
@@ -9,10 +9,26 @@ export type ProxyProtocol = 'http' | 'https' | 'socks5';
 
 export type ProxyStatus = 'unchecked' | 'online' | 'offline';
 
+export interface BookmarkEntry {
+  name: string;
+  url: string;
+}
+
+export interface AccountVault {
+  platform: string;
+  username: string;
+  email: string;
+  password: string;
+  recoveryEmail: string;
+  totpSecret: string;
+  notes: string;
+}
+
 export interface GroupRecord {
   id: string;
   name: string;
   color: string;
+  defaultBookmarks: BookmarkEntry[];
   createdAt: string;
 }
 
@@ -24,6 +40,8 @@ export interface ProxyRecord {
   port: number;
   username: string;
   password: string;
+  rotationUrl: string;
+  expiresAt: string | null;
   status: ProxyStatus;
   latencyMs: number | null;
   externalIp: string | null;
@@ -45,6 +63,8 @@ export interface ProxyInput {
   port: number;
   username?: string;
   password?: string;
+  rotationUrl?: string;
+  expiresAt?: string | null;
 }
 
 export interface ProxyCheckResult {
@@ -63,11 +83,13 @@ export interface ProxyCheckResult {
 
 export interface FingerprintConfig {
   os: OSPlatform;
-  platform: string; // e.g., 'Win32', 'MacIntel', 'Linux x86_64'
+  platform: string; // e.g., 'Win32', 'MacIntel', 'Linux x86_64', 'Linux armv8l', 'iPhone'
   userAgent: string;
   screenWidth: number;
   screenHeight: number;
   devicePixelRatio: number;
+  isMobile?: boolean;
+  maxTouchPoints?: number;
   timezone: string;
   locale: string;
   languages: string[];
@@ -98,6 +120,8 @@ export interface ProfileRecord {
   autoMatchProxyGeo: boolean;
   fingerprint: FingerprintConfig;
   startupUrl: string;
+  bookmarks: BookmarkEntry[];
+  accountVault: AccountVault | null;
   hasEncryptedSession: boolean;
   deletedAt: string | null;
   lastOpenedAt: string | null;
@@ -116,6 +140,8 @@ export interface BulkEditInput {
   randomizeFingerprints?: boolean;
 }
 
+export type ExtensionScope = 'global' | 'groups' | 'profiles';
+
 export interface ExtensionRecord {
   id: string;
   name: string;
@@ -123,7 +149,26 @@ export interface ExtensionRecord {
   description: string;
   path: string;
   enabled: boolean;
+  scope: ExtensionScope;
+  scopeIds: string[];
   createdAt: string;
+}
+
+export interface SystemTelemetry {
+  cpuUsagePercent: number;
+  memUsedMb: number;
+  memTotalMb: number;
+  memUsedPercent: number;
+  runningBrowsers: number;
+}
+
+export interface ProxyHealthAlert {
+  proxyId: string;
+  proxyName: string;
+  host: string;
+  port: number;
+  error: string;
+  timestamp: string;
 }
 
 export interface CookieRobotInput {
@@ -175,9 +220,19 @@ export interface ProfileInput {
   autoMatchProxyGeo?: boolean;
   fingerprint: FingerprintConfig;
   startupUrl?: string;
+  bookmarks?: BookmarkEntry[];
+  accountVault?: AccountVault | null;
 }
 
-export type MassCreateOsStrategy = 'mixed_win_mac' | 'all' | 'Windows' | 'macOS' | 'Linux';
+export type MassCreateOsStrategy =
+  | 'mixed_win_mac'
+  | 'all'
+  | 'mobile_all'
+  | 'Windows'
+  | 'macOS'
+  | 'Linux'
+  | 'Android'
+  | 'iOS';
 
 export type MassCreateProxyStrategy = 'none' | 'round_robin' | 'round_robin_online' | 'unique_unused';
 
@@ -256,6 +311,9 @@ export interface AppSettings {
   stealthNoCdpMode: boolean; // When true on Fingerprint-Chromium, launch with ZERO CDP / ZERO JS overrides
   verifyProxyBeforeLaunch: boolean; // Fail-safe: verify proxy & refresh geo/IP before opening browser
   updateFeedUrl: string;
+  batchLaunchDelayMs: number; // Staggered delay between launches in batch operations
+  ramWarningThresholdPercent: number; // Warn before launching when host RAM exceeds threshold
+  proxyHealthCheckIntervalMin: number; // 0 = disabled; background proxy health check interval
 }
 
 export interface BuiltInKernelInfo {
@@ -315,6 +373,9 @@ export interface GhostApi {
   getProfile(id: string): Promise<ProfileRecord | null>;
   createProfile(input: ProfileInput): Promise<ProfileRecord>;
   updateProfile(id: string, input: Partial<ProfileInput>): Promise<ProfileRecord>;
+  saveAccountVault(profileId: string, vault: AccountVault | null): Promise<ProfileRecord>;
+  exportProfileBundle(profileId: string, passphrase?: string): Promise<{ canceled: boolean; filePath?: string }>;
+  importProfileBundle(passphrase?: string): Promise<{ canceled: boolean; profile?: ProfileRecord }>;
   bulkEditProfiles(input: BulkEditInput): Promise<{ updated: number }>;
   cloneProfile(id: string): Promise<ProfileRecord>;
   deleteProfile(id: string): Promise<{ deleted: boolean }>;
@@ -334,11 +395,13 @@ export interface GhostApi {
   pickAndAddExtension(): Promise<ExtensionRecord | null>;
   addExtensionFromPath(sourcePath: string): Promise<ExtensionRecord>;
   toggleExtension(id: string, enabled: boolean): Promise<ExtensionRecord>;
+  setExtensionScope(id: string, scope: ExtensionScope, scopeIds: string[]): Promise<ExtensionRecord>;
   deleteExtension(id: string): Promise<{ deleted: boolean }>;
 
   // Groups
   listGroups(): Promise<GroupRecord[]>;
   createGroup(name: string, color: string): Promise<GroupRecord>;
+  updateGroupBookmarks(id: string, bookmarks: BookmarkEntry[]): Promise<GroupRecord>;
   deleteGroup(id: string): Promise<{ deleted: boolean }>;
 
   // Proxies
@@ -348,6 +411,7 @@ export interface GhostApi {
   deleteProxy(id: string): Promise<{ deleted: boolean }>;
   bulkImportProxies(rawLines: string, defaultProtocol?: ProxyProtocol): Promise<ProxyRecord[]>;
   checkProxy(id: string): Promise<ProxyCheckResult>;
+  rotateProxyIp(id: string): Promise<{ rotated: boolean; responseStatus: number; check: ProxyCheckResult }>;
   checkProxyDirect(input: ProxyInput): Promise<ProxyCheckResult>;
   applyProxyGeoToProfile(profileId: string, proxyId: string): Promise<ProfileRecord>;
 
@@ -382,6 +446,7 @@ export interface GhostApi {
   // Settings & System
   getSettings(): Promise<AppSettings>;
   updateSettings(partial: Partial<AppSettings>): Promise<AppSettings>;
+  getSystemTelemetry(): Promise<SystemTelemetry>;
   getKernelInfo(): Promise<BuiltInKernelInfo>;
   downloadBuiltInKernel(flavor?: 'fingerprint-chromium' | 'chrome-for-testing'): Promise<BuiltInKernelInfo>;
   removeBuiltInKernel(): Promise<BuiltInKernelInfo>;
@@ -407,4 +472,5 @@ export interface GhostApi {
   onKernelProgress(cb: (progress: KernelDownloadProgress) => void): () => void;
   onAuthStateChanged(cb: (state: AuthState) => void): () => void;
   onUpdaterStatus(cb: (status: UpdaterStatus) => void): () => void;
+  onProxyHealthAlert(cb: (alert: ProxyHealthAlert) => void): () => void;
 }

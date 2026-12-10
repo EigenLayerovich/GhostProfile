@@ -220,11 +220,21 @@ function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_profiles_proxy_id ON profiles(proxy_id);
   `);
 
-  // Safe schema migration for existing DBs missing `profiles.deleted_at`
-  const profileCols = db.prepare('PRAGMA table_info(profiles)').all() as Array<{ name: string }>;
-  if (!profileCols.some((c) => c.name === 'deleted_at')) {
-    db.exec('ALTER TABLE profiles ADD COLUMN deleted_at TEXT');
-  }
+  // Safe schema migrations for existing DBs
+  const ensureColumn = (table: string, col: string, def: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+    }
+  };
+  ensureColumn('profiles', 'deleted_at', 'TEXT');
+  ensureColumn('profiles', 'bookmarks_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('profiles', 'account_vault_enc', 'TEXT');
+  ensureColumn('groups', 'default_bookmarks_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('proxies', 'rotation_url', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('proxies', 'expires_at', 'TEXT');
+  ensureColumn('extensions', 'scope', "TEXT NOT NULL DEFAULT 'global'");
+  ensureColumn('extensions', 'scope_ids_json', "TEXT NOT NULL DEFAULT '[]'");
 
   // Encrypt any legacy plaintext proxy passwords at rest automatically
   const legacyProxies = db

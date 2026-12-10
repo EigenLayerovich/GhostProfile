@@ -14,20 +14,24 @@ import { ProxyStatusBadge } from '../components/StatusBadge';
 interface ProxiesPageProps {
   proxies: ProxyRecord[];
   checkingIds: Set<string>;
+  rotatingIds: Set<string>;
   onAddProxy: () => void;
   onEditProxy: (proxy: ProxyRecord) => void;
   onDeleteProxy: (id: string) => void;
   onCheckProxy: (id: string) => void;
+  onRotateProxyIp: (id: string) => void;
   onCheckAllProxies: () => void;
 }
 
 export const ProxiesPage: React.FC<ProxiesPageProps> = ({
   proxies,
   checkingIds,
+  rotatingIds,
   onAddProxy,
   onEditProxy,
   onDeleteProxy,
   onCheckProxy,
+  onRotateProxyIp,
   onCheckAllProxies,
 }) => {
   const [search, setSearch] = useState('');
@@ -122,11 +126,23 @@ export const ProxiesPage: React.FC<ProxiesPageProps> = ({
             ) : (
               filtered.map((p) => {
                 const isChecking = checkingIds.has(p.id);
+                const isRotating = rotatingIds.has(p.id);
+                const isExpired = Boolean(p.expiresAt && new Date(p.expiresAt).getTime() < Date.now());
                 return (
                   <tr key={p.id}>
                     <td>
-                      <div className="font-semibold text-slate-100">{p.name}</div>
-                      <div className="text-[11px] font-mono text-slate-500">{p.id}</div>
+                      <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                        <span>{p.name}</span>
+                        {isExpired && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                            EXPIRED
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500">
+                        {p.id}
+                        {p.expiresAt ? ` · exp ${p.expiresAt.slice(0, 10)}` : ''}
+                      </div>
                     </td>
                     <td>
                       <div className="flex items-center gap-2 font-mono text-xs text-slate-200">
@@ -172,6 +188,18 @@ export const ProxiesPage: React.FC<ProxiesPageProps> = ({
                     </td>
                     <td>
                       <div className="flex items-center justify-end gap-1.5">
+                        {p.rotationUrl && (
+                          <button
+                            type="button"
+                            disabled={isRotating || isChecking}
+                            onClick={() => onRotateProxyIp(p.id)}
+                            title="Trigger Mobile/Rotating Proxy IP Change URL & Re-Check IP"
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-50 px-2.5 py-1 text-xs font-medium text-amber-200 cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${isRotating ? 'animate-spin' : ''}`} />
+                            {isRotating ? 'Rotating...' : 'Rotate IP'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={isChecking}

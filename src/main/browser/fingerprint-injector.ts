@@ -1,10 +1,100 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CDPSession } from 'puppeteer-core';
-import type { FingerprintConfig, KernelFlavor } from '@shared/types';
+import type { BookmarkEntry, FingerprintConfig, KernelFlavor } from '@shared/types';
 import { hashSeed } from '@shared/fingerprint-presets';
 import { getDataDir } from '../db/database';
 import { listEnabledExtensionPaths } from '../db/extensions-repo';
+
+/**
+ * Writes starter bookmarks (from Group defaults + Profile bookmarks) natively into
+ * Chromium's `<userDataDir>/Default/Bookmarks` bar, preserving any existing user bookmarks.
+ */
+export function writeChromiumBookmarks(userDataDir: string, bookmarks: BookmarkEntry[]): void {
+  const clean = bookmarks
+    .filter((b) => b.url?.trim())
+    .map((b) => ({ name: (b.name || b.url).trim(), url: b.url.trim() }));
+  if (clean.length === 0) return;
+
+  const defaultDir = path.join(userDataDir, 'Default');
+  fs.mkdirSync(defaultDir, { recursive: true });
+  const filePath = path.join(defaultDir, 'Bookmarks');
+
+  type ChromeBookmarkNode = {
+    date_added: string;
+    id: string;
+    name: string;
+    type: 'url' | 'folder';
+    url?: string;
+    children?: ChromeBookmarkNode[];
+  };
+
+  let existingChildren: ChromeBookmarkNode[] = [];
+  let rootDoc: {
+    checksum?: string;
+    roots: {
+      bookmark_bar: ChromeBookmarkNode;
+      other: ChromeBookmarkNode;
+      synced: ChromeBookmarkNode;
+    };
+    version: number;
+  } | null = null;
+
+  if (fs.existsSync(filePath)) {
+    try {
+      rootDoc = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      existingChildren = rootDoc?.roots?.bookmark_bar?.children ?? [];
+    } catch {
+      rootDoc = null;
+    }
+  }
+
+  const existingUrls = new Set(existingChildren.map((c) => c.url).filter(Boolean));
+  const webkitNow = String((Date.now() + 11644473600000) * 1000);
+  let nextId = existingChildren.length + 10;
+
+  for (const bm of clean) {
+    if (existingUrls.has(bm.url)) continue;
+    existingUrls.add(bm.url);
+    existingChildren.push({
+      date_added: webkitNow,
+      id: String(nextId++),
+      name: bm.name,
+      type: 'url',
+      url: bm.url,
+    });
+  }
+
+  const finalDoc = rootDoc ?? {
+    version: 1,
+    roots: {
+      bookmark_bar: {
+        children: existingChildren,
+        date_added: webkitNow,
+        id: '1',
+        name: 'Bookmarks bar',
+        type: 'folder',
+      },
+      other: {
+        children: [],
+        date_added: webkitNow,
+        id: '2',
+        name: 'Other bookmarks',
+        type: 'folder',
+      },
+      synced: {
+        children: [],
+        date_added: webkitNow,
+        id: '3',
+        name: 'Mobile bookmarks',
+        type: 'folder',
+      },
+    },
+  };
+  finalDoc.roots.bookmark_bar.children = existingChildren;
+  delete finalDoc.checksum; // Chromium recomputes checksum safely when omitted
+  fs.writeFileSync(filePath, JSON.stringify(finalDoc, null, 2), 'utf8');
+}
 
 function ensureGoogleSearchExtensionDir(): string {
   const extDir = path.join(getDataDir(), 'extensions', 'google-default-search');
@@ -64,11 +154,29 @@ function extractChromeVersion(userAgent: string): { fullVersion: string; majorVe
  */
 export function buildUserAgentMetadata(fp: FingerprintConfig) {
   const { majorVersion, fullVersion } = extractChromeVersion(fp.userAgent);
+  const isMobile = Boolean(fp.isMobile || fp.os === 'Android' || fp.os === 'iOS');
   const platformName =
-    fp.os === 'Windows' ? 'Windows' : fp.os === 'macOS' ? 'macOS' : 'Linux';
+    fp.os === 'Windows'
+      ? 'Windows'
+      : fp.os === 'macOS'
+        ? 'macOS'
+        : fp.os === 'Android'
+          ? 'Android'
+          : fp.os === 'iOS'
+            ? 'iOS'
+            : 'Linux';
   const platformVersion =
-    fp.os === 'Windows' ? '15.0.0' : fp.os === 'macOS' ? '14.6.1' : '6.8.0';
-  const architecture = fp.os === 'macOS' && fp.webglRenderer.includes('Apple M') ? 'arm' : 'x86';
+    fp.os === 'Windows'
+      ? '15.0.0'
+      : fp.os === 'macOS'
+        ? '14.6.1'
+        : fp.os === 'Android'
+          ? '14.0.0'
+          : fp.os === 'iOS'
+            ? '18.1.0'
+            : '6.8.0';
+  const architecture =
+    isMobile || (fp.os === 'macOS' && fp.webglRenderer.includes('Apple M')) ? 'arm' : 'x86';
 
   return {
     brands: [
@@ -85,8 +193,8 @@ export function buildUserAgentMetadata(fp: FingerprintConfig) {
     platform: platformName,
     platformVersion,
     architecture,
-    model: '',
-    mobile: false,
+    model: fp.os === 'Android' ? 'SM-S928B' : fp.os === 'iOS' ? 'iPhone' : '',
+    mobile: isMobile,
     bitness: '64',
     wow64: false,
   };
@@ -103,6 +211,7 @@ export function buildUserAgentMetadata(fp: FingerprintConfig) {
  */
 export function buildChromiumLaunchArgs(params: {
   profileId: string;
+  groupId?: string | null;
   fingerprint: FingerprintConfig;
   userDataDir: string;
   debugPort: number | null;
@@ -112,6 +221,7 @@ export function buildChromiumLaunchArgs(params: {
 }): string[] {
   const {
     profileId,
+    groupId,
     fingerprint: fp,
     userDataDir,
     debugPort,
@@ -122,12 +232,13 @@ export function buildChromiumLaunchArgs(params: {
   const primaryLang = fp.languages[0] || fp.locale || 'en-US';
   const acceptLangs = fp.languages.length ? fp.languages.join(',') : primaryLang;
   const isNativeCpp = kernelFlavor === 'fingerprint-chromium';
+  const isMobile = Boolean(fp.isMobile || fp.os === 'Android' || fp.os === 'iOS');
 
   const args: string[] = [
     `--user-data-dir=${userDataDir}`,
     `--lang=${primaryLang}`,
     `--accept-lang=${acceptLangs}`,
-    `--window-size=${fp.screenWidth},${fp.screenHeight}`,
+    `--window-size=${isMobile ? Math.max(420, fp.screenWidth + 32) : fp.screenWidth},${isMobile ? Math.max(820, fp.screenHeight + 90) : fp.screenHeight}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled',
@@ -140,6 +251,12 @@ export function buildChromiumLaunchArgs(params: {
     '--use-mock-keychain',
   ];
 
+  if (isMobile) {
+    args.push('--touch-events=enabled');
+    args.push(`--force-device-scale-factor=${fp.devicePixelRatio || 2}`);
+    args.push(`--user-agent=${fp.userAgent}`);
+  }
+
   if (debugPort !== null) {
     args.push(`--remote-debugging-port=${debugPort}`);
   }
@@ -149,7 +266,11 @@ export function buildChromiumLaunchArgs(params: {
     // Keep within positive signed 32-bit int range (1..2147483647) for C++ base::StringToInt compatibility
     const masterSeed = ((fp.canvasSeed ^ hashSeed(profileId)) & 0x7fffffff) || 1337;
     const fpPlatform =
-      fp.os === 'Windows' ? 'windows' : fp.os === 'macOS' ? 'macos' : 'linux';
+      fp.os === 'Windows'
+        ? 'windows'
+        : fp.os === 'macOS' || fp.os === 'iOS'
+          ? 'macos'
+          : 'linux';
     const fpPlatformVersion =
       fp.os === 'Windows' ? '15.0.0' : fp.os === 'macOS' ? '15.2.0' : '6.8.0';
 
@@ -167,12 +288,12 @@ export function buildChromiumLaunchArgs(params: {
     if (fp.webrtcMode === 'Disabled' || fp.webrtcMode === 'Altered') {
       args.push('--disable-non-proxied-udp');
     }
-  } else {
+  } else if (!isMobile) {
     // Stock Chrome / Chrome for Testing uses User-Agent CLI flag + CDP overrides
     args.push(`--user-agent=${fp.userAgent}`);
   }
 
-  // Load Google Default Search override (on Ungoogled/Fingerprint-Chromium) + user-enabled extensions
+  // Load Google Default Search override (on Ungoogled/Fingerprint-Chromium) + scoped user extensions
   const extPaths: string[] = [];
   if (isNativeCpp) {
     try {
@@ -180,7 +301,7 @@ export function buildChromiumLaunchArgs(params: {
     } catch {}
   }
   try {
-    extPaths.push(...listEnabledExtensionPaths());
+    extPaths.push(...listEnabledExtensionPaths({ profileId, groupId: groupId ?? null }));
   } catch {}
   if (extPaths.length > 0) {
     const joined = extPaths.join(',');
@@ -688,6 +809,26 @@ export async function applyFingerprintToCdpSession(
         latitude: fp.geolocationLat,
         longitude: fp.geolocationLon,
         accuracy: 25,
+      })
+      .catch(() => {});
+  }
+
+  // 6. Mobile viewport + touch emulation for Android / iOS presets
+  if (fp.isMobile || fp.os === 'Android' || fp.os === 'iOS') {
+    await cdp
+      .send('Emulation.setDeviceMetricsOverride', {
+        width: fp.screenWidth,
+        height: fp.screenHeight,
+        deviceScaleFactor: fp.devicePixelRatio || 3,
+        mobile: true,
+        screenWidth: fp.screenWidth,
+        screenHeight: fp.screenHeight,
+      })
+      .catch(() => {});
+    await cdp
+      .send('Emulation.setTouchEmulationEnabled', {
+        enabled: true,
+        maxTouchPoints: fp.maxTouchPoints ?? 5,
       })
       .catch(() => {});
   }

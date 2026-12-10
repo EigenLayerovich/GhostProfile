@@ -1,20 +1,26 @@
 import React, { useState } from 'react';
 import { FolderPlus, Puzzle, Trash2 } from 'lucide-react';
-import type { ExtensionRecord } from '@shared/types';
+import type { ExtensionRecord, ExtensionScope, GroupRecord, ProfileRecord } from '@shared/types';
 
 interface ExtensionsPageProps {
   extensions: ExtensionRecord[];
+  groups: GroupRecord[];
+  profiles: ProfileRecord[];
   onPickAndAdd: () => Promise<void>;
   onAddFromPath: (path: string) => Promise<void>;
   onToggle: (id: string, enabled: boolean) => Promise<void>;
+  onSetScope: (id: string, scope: ExtensionScope, scopeIds: string[]) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
 export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({
   extensions,
+  groups,
+  profiles,
   onPickAndAdd,
   onAddFromPath,
   onToggle,
+  onSetScope,
   onDelete,
 }) => {
   const [manualPath, setManualPath] = useState('');
@@ -120,24 +126,94 @@ export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs">
-                <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ext.enabled}
-                    onChange={(e) => void onToggle(ext.id, e.target.checked)}
-                  />
-                  <span>{ext.enabled ? 'Auto-load on launch' : 'Disabled'}</span>
-                </label>
-                <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                    ext.enabled
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  {ext.enabled ? 'ACTIVE' : 'OFF'}
-                </span>
+              <div className="space-y-2 pt-2 border-t border-slate-800/80 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-400">Load Scope:</span>
+                  <select
+                    value={ext.scope}
+                    onChange={(e) => {
+                      const nextScope = e.target.value as ExtensionScope;
+                      void onSetScope(ext.id, nextScope, nextScope === 'global' ? [] : ext.scopeIds);
+                    }}
+                    className="rounded bg-[#0b0e14] border border-slate-700 px-2 py-1 text-[11px] text-slate-200"
+                  >
+                    <option value="global">All Profiles (Global)</option>
+                    <option value="groups">Specific Groups</option>
+                    <option value="profiles">Specific Profiles</option>
+                  </select>
+                </div>
+
+                {ext.scope === 'groups' && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {groups.map((g) => {
+                      const checked = ext.scopeIds.includes(g.id);
+                      return (
+                        <label
+                          key={g.id}
+                          className="inline-flex items-center gap-1 rounded bg-[#0b0e14] border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const nextIds = e.target.checked
+                                ? [...ext.scopeIds, g.id]
+                                : ext.scopeIds.filter((x) => x !== g.id);
+                              void onSetScope(ext.id, 'groups', nextIds);
+                            }}
+                          />
+                          <span>{g.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {ext.scope === 'profiles' && (
+                  <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                    {profiles.slice(0, 20).map((p) => {
+                      const checked = ext.scopeIds.includes(p.id);
+                      return (
+                        <label
+                          key={p.id}
+                          className="inline-flex items-center gap-1 rounded bg-[#0b0e14] border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const nextIds = e.target.checked
+                                ? [...ext.scopeIds, p.id]
+                                : ext.scopeIds.filter((x) => x !== p.id);
+                              void onSetScope(ext.id, 'profiles', nextIds);
+                            }}
+                          />
+                          <span className="truncate max-w-[100px]">{p.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-1">
+                  <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ext.enabled}
+                      onChange={(e) => void onToggle(ext.id, e.target.checked)}
+                    />
+                    <span>{ext.enabled ? 'Auto-load enabled' : 'Disabled'}</span>
+                  </label>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      ext.enabled
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {ext.enabled ? 'ACTIVE' : 'OFF'}
+                  </span>
+                </div>
               </div>
             </div>
           ))}

@@ -7,9 +7,11 @@ import {
   Edit3,
   FolderOpen,
   Globe,
+  KeyRound,
   LayoutGrid,
   Lock,
   Monitor,
+  Package,
   Play,
   Plus,
   RotateCcw,
@@ -43,6 +45,9 @@ interface ProfilesPageProps {
   onEditProfile: (profile: ProfileRecord) => void;
   onBulkEdit: (profileIds: string[]) => void;
   onOpenCookies: (profile: ProfileRecord) => void;
+  onOpenVault: (profile: ProfileRecord) => void;
+  onExportBundle: (profileId: string) => void;
+  onImportBundle: () => void;
   onTileWindows: () => void;
   onCloneProfile: (profileId: string) => void;
   onDeleteProfiles: (profileIds: string[]) => void;
@@ -69,6 +74,9 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
   onEditProfile,
   onBulkEdit,
   onOpenCookies,
+  onOpenVault,
+  onExportBundle,
+  onImportBundle,
   onTileWindows,
   onCloneProfile,
   onDeleteProfiles,
@@ -211,6 +219,15 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
               >
                 <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
                 Mass Create
+              </button>
+              <button
+                type="button"
+                onClick={onImportBundle}
+                title="Import an encrypted .gpzip transferred profile bundle"
+                className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#141a26] hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+              >
+                <Package className="w-3.5 h-3.5 text-indigo-400" />
+                Import .gpzip
               </button>
               <button
                 type="button"
@@ -392,6 +409,8 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
             <option value="Windows">Windows</option>
             <option value="macOS">macOS</option>
             <option value="Linux">Linux</option>
+            <option value="Android">Android</option>
+            <option value="iOS">iOS</option>
           </select>
 
           <div className="relative">
@@ -684,11 +703,35 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
 
                         <button
                           type="button"
+                          onClick={() => onOpenVault(p)}
+                          title={
+                            p.accountVault?.totpSecret
+                              ? 'Account Vault & Live 2FA Code (configured)'
+                              : 'Account Credentials Vault & 2FA TOTP'
+                          }
+                          className={`p-1.5 rounded-md cursor-pointer ${
+                            p.accountVault
+                              ? 'text-emerald-400 hover:bg-emerald-500/15'
+                              : 'text-slate-400 hover:bg-slate-800 hover:text-emerald-300'
+                          }`}
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => onOpenCookies(p)}
                           title="Import / Export Cookies (JSON & Netscape)"
                           className="p-1.5 rounded-md text-slate-400 hover:bg-slate-800 hover:text-amber-300 cursor-pointer"
                         >
                           <Cookie className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onExportBundle(p.id)}
+                          title="Export Encrypted Transfer Bundle (.gpzip)"
+                          className="p-1.5 rounded-md text-slate-400 hover:bg-slate-800 hover:text-indigo-300 cursor-pointer"
+                        >
+                          <Package className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"

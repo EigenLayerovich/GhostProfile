@@ -11,7 +11,7 @@ import {
   Sparkles,
   Terminal,
 } from 'lucide-react';
-import type { ApiStatusInfo, AuthState, BuiltInKernelInfo } from '@shared/types';
+import type { ApiStatusInfo, AuthState, BuiltInKernelInfo, SystemTelemetry } from '@shared/types';
 
 export type NavTab = 'profiles' | 'proxies' | 'extensions' | 'automation' | 'billing' | 'settings';
 
@@ -29,6 +29,7 @@ interface SidebarProps {
   kernelInfo: BuiltInKernelInfo | null;
   authState: AuthState | null;
   syncEnabled: boolean;
+  telemetry: SystemTelemetry | null;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -43,6 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   apiStatus,
   kernelInfo,
   syncEnabled,
+  telemetry,
 }) => {
   const navItems: Array<{
     id: NavTab;
@@ -212,6 +214,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
               : 'System'}
           </span>
         </button>
+
+        {telemetry && (
+          <div className="space-y-1 pt-1">
+            <div className="flex items-center justify-between text-[10px] font-mono">
+              <span className="text-slate-400">
+                RAM {Math.round(telemetry.memUsedMb / 1024 * 10) / 10}/{Math.round(telemetry.memTotalMb / 1024 * 10) / 10}G
+              </span>
+              <span
+                className={
+                  telemetry.memUsedPercent >= 85
+                    ? 'text-rose-400 font-semibold'
+                    : telemetry.memUsedPercent >= 75
+                      ? 'text-amber-300'
+                      : 'text-slate-400'
+                }
+              >
+                {telemetry.memUsedPercent}% · CPU {telemetry.cpuUsagePercent}%
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  telemetry.memUsedPercent >= 85
+                    ? 'bg-rose-500'
+                    : telemetry.memUsedPercent >= 75
+                      ? 'bg-amber-400'
+                      : 'bg-indigo-500'
+                }`}
+                style={{ width: `${Math.min(100, telemetry.memUsedPercent)}%` }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </aside>
   );

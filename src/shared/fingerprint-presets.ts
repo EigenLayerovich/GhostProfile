@@ -38,6 +38,8 @@ interface HardwarePreset {
 interface OSPreset {
   os: OSPlatform;
   platform: string;
+  isMobile?: boolean;
+  maxTouchPoints?: number;
   userAgents: string[];
   hardware: HardwarePreset[];
   fonts: string[];
@@ -305,6 +307,95 @@ const OS_PRESETS: Record<OSPlatform, OSPreset> = {
       'Ubuntu Mono',
     ],
   },
+  Android: {
+    os: 'Android',
+    platform: 'Linux armv8l',
+    isMobile: true,
+    maxTouchPoints: 5,
+    userAgents: CHROME_VERSIONS.flatMap((v) => [
+      `Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v} Mobile Safari/537.36`,
+      `Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v} Mobile Safari/537.36`,
+      `Mozilla/5.0 (Linux; Android 14; CPH2581) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v} Mobile Safari/537.36`,
+    ]),
+    hardware: [
+      {
+        webglVendor: 'Qualcomm',
+        webglRenderer: 'Adreno (TM) 750',
+        hardwareConcurrency: [8],
+        deviceMemory: [8, 12],
+        resolutions: [
+          [412, 915, 3],
+          [384, 854, 3],
+        ],
+      },
+      {
+        webglVendor: 'ARM',
+        webglRenderer: 'Mali-G715-Immortalis MC11',
+        hardwareConcurrency: [8],
+        deviceMemory: [8, 12],
+        resolutions: [
+          [412, 915, 2.625],
+          [412, 892, 3],
+        ],
+      },
+      {
+        webglVendor: 'Qualcomm',
+        webglRenderer: 'Adreno (TM) 740',
+        hardwareConcurrency: [8],
+        deviceMemory: [8],
+        resolutions: [
+          [393, 873, 2.75],
+          [412, 915, 3],
+        ],
+      },
+    ],
+    fonts: [
+      'Droid Sans',
+      'Droid Serif',
+      'Noto Color Emoji',
+      'Noto Sans',
+      'Noto Serif',
+      'Roboto',
+      'Roboto Condensed',
+      'Roboto Mono',
+    ],
+  },
+  iOS: {
+    os: 'iOS',
+    platform: 'iPhone',
+    isMobile: true,
+    maxTouchPoints: 5,
+    userAgents: [
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/134.0.6998.99 Mobile/15E148 Safari/604.1',
+    ],
+    hardware: [
+      {
+        webglVendor: 'Apple Inc.',
+        webglRenderer: 'Apple GPU',
+        hardwareConcurrency: [6],
+        deviceMemory: [4, 8],
+        resolutions: [
+          [393, 852, 3],
+          [430, 932, 3],
+          [390, 844, 3],
+        ],
+      },
+    ],
+    fonts: [
+      'Arial',
+      'Avenir',
+      'Avenir Next',
+      'Courier New',
+      'Georgia',
+      'Helvetica',
+      'Helvetica Neue',
+      'SF Pro Display',
+      'SF Pro Text',
+      'Times New Roman',
+    ],
+  },
 };
 
 export const LOCALE_PRESETS: Array<{ timezone: string; locale: string; languages: string[]; lat: number; lon: number }> = [
@@ -397,6 +488,8 @@ export function generateCoherentFingerprint(
     screenWidth,
     screenHeight,
     devicePixelRatio,
+    isMobile: Boolean(preset.isMobile),
+    maxTouchPoints: preset.maxTouchPoints ?? 0,
     timezone: localePreset.timezone,
     locale: localePreset.locale,
     languages: [...localePreset.languages],

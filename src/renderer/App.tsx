@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
+  AccountVault,
   ApiStatusInfo,
   AppSettings,
   AuthState,
@@ -8,6 +9,7 @@ import type {
   CookieRobotInput,
   CookieRobotLog,
   ExtensionRecord,
+  ExtensionScope,
   GroupRecord,
   KernelDownloadProgress,
   MassCreateInput,
@@ -20,6 +22,7 @@ import type {
   RpaScriptRecord,
   RunningProfileInfo,
   SyncState,
+  SystemTelemetry,
   UpdaterStatus,
 } from '@shared/types';
 import { Sidebar, type NavTab } from './components/Sidebar';
@@ -28,6 +31,7 @@ import { MassCreateModal } from './components/MassCreateModal';
 import { BulkImportModal } from './components/BulkImportModal';
 import { BulkEditModal } from './components/BulkEditModal';
 import { CookieModal } from './components/CookieModal';
+import { VaultModal } from './components/VaultModal';
 import { ProxyModal } from './components/ProxyModal';
 import { ProfilesPage } from './pages/ProfilesPage';
 import { ProxiesPage } from './pages/ProxiesPage';
@@ -67,6 +71,8 @@ export const App: React.FC = () => {
 
   const [launchingIds, setLaunchingIds] = useState<Set<string>>(new Set());
   const [checkingProxyIds, setCheckingProxyIds] = useState<Set<string>>(new Set());
+  const [rotatingProxyIds, setRotatingProxyIds] = useState<Set<string>>(new Set());
+  const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
 
   // Modals
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -75,6 +81,7 @@ export const App: React.FC = () => {
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [bulkEditIds, setBulkEditIds] = useState<string[] | null>(null);
   const [cookieProfile, setCookieProfile] = useState<ProfileRecord | null>(null);
+  const [vaultProfile, setVaultProfile] = useState<ProfileRecord | null>(null);
   const [proxyModalOpen, setProxyModalOpen] = useState(false);
   const [editingProxy, setEditingProxy] = useState<ProxyRecord | null>(null);
 
@@ -153,6 +160,17 @@ export const App: React.FC = () => {
     const unsubUpdater = window.ghostApi.onUpdaterStatus((status) => {
       setUpdaterStatus(status);
     });
+    const unsubProxyAlert = window.ghostApi.onProxyHealthAlert((alert) => {
+      toast(`Proxy Alert (${alert.proxyName}): ${alert.error}`, 'error');
+      void window.ghostApi.listProxies().then(setProxies);
+    });
+
+    const pollTelemetry = () => {
+      void window.ghostApi.getSystemTelemetry().then(setTelemetry).catch(() => {});
+    };
+    pollTelemetry();
+    const telemetryTimer = setInterval(pollTelemetry, 3000);
+
     return () => {
       unsubRun();
       unsubLog();
@@ -160,8 +178,10 @@ export const App: React.FC = () => {
       unsubSync();
       unsubKernel();
       unsubUpdater();
+      unsubProxyAlert();
+      clearInterval(telemetryTimer);
     };
-  }, [loadAll]);
+  }, [loadAll, toast]);
 
   const runningMap = useMemo(
     () => new Map(runningProfiles.map((r) => [r.profileId, r])),
@@ -261,10 +281,62 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSaveAccountVault = async (profileId: string, vault: AccountVault | null) => {
+    try {
+      await window.ghostApi.saveAccountVault(profileId, vault);
+      setProfiles(await window.ghostApi.listProfiles());
+      toast('Encrypted Account Vault & 2FA saved', 'success');
+    } catch (err) {
+      handleActionError(err);
+    }
+  };
+
+  const handleExportProfileBundle = async (profileId: string) => {
+    try {
+      const res = await window.ghostApi.exportProfileBundle(profileId);
+      if (!res.canceled && res.filePath) {
+        toast(`Exported encrypted bundle to ${res.filePath}`, 'success');
+      }
+    } catch (err) {
+      handleActionError(err);
+    }
+  };
+
+  const handleImportProfileBundle = async () => {
+    try {
+      const res = await window.ghostApi.importProfileBundle();
+      if (!res.canceled && res.profile) {
+        setProfiles(await window.ghostApi.listProfiles());
+        toast(`Imported profile "${res.profile.name}" from .gpzip`, 'success');
+      }
+    } catch (err) {
+      handleActionError(err);
+    }
+  };
+
   const handleLaunchProfiles = async (ids: string[]) => {
     setLaunchingIds((prev) => new Set([...prev, ...ids]));
+    const delayMs = settings?.batchLaunchDelayMs ?? 1500;
+    const ramLimit = settings?.ramWarningThresholdPercent ?? 85;
     try {
-      for (const id of ids) {
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        if (i > 0) {
+          const live = await window.ghostApi.getSystemTelemetry().catch(() => null);
+          if (live) {
+            setTelemetry(live);
+            if (live.memUsedPercent >= ramLimit) {
+              toast(
+                `Paused batch launch at ${i}/${ids.length}: host RAM is ${live.memUsedPercent}% (threshold ${ramLimit}%).`,
+                'error'
+              );
+              break;
+            }
+          }
+          if (delayMs > 0) {
+            await new Promise((r) => setTimeout(r, delayMs));
+          }
+        }
         try {
           const info = await window.ghostApi.launchProfile(id);
           toast(
@@ -345,6 +417,15 @@ export const App: React.FC = () => {
     setExtensions(await window.ghostApi.listExtensions());
   };
 
+  const handleSetExtensionScope = async (
+    id: string,
+    scope: ExtensionScope,
+    scopeIds: string[]
+  ) => {
+    await window.ghostApi.setExtensionScope(id, scope, scopeIds);
+    setExtensions(await window.ghostApi.listExtensions());
+  };
+
   const handleDeleteExtension = async (id: string) => {
     await window.ghostApi.deleteExtension(id);
     setExtensions(await window.ghostApi.listExtensions());
@@ -404,6 +485,27 @@ export const App: React.FC = () => {
       }
     } finally {
       setCheckingProxyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  const handleRotateProxyIp = async (id: string) => {
+    setRotatingProxyIds((prev) => new Set([...prev, id]));
+    try {
+      const res = await window.ghostApi.rotateProxyIp(id);
+      setProxies(await window.ghostApi.listProxies());
+      if (res.check.ok) {
+        toast(`Rotated IP → ${res.check.externalIp} (${res.check.country || 'OK'})`, 'success');
+      } else {
+        toast(`Rotation triggered (HTTP ${res.responseStatus}), check failed: ${res.check.error || 'offline'}`, 'error');
+      }
+    } catch (err) {
+      handleActionError(err);
+    } finally {
+      setRotatingProxyIds((prev) => {
         const next = new Set(prev);
         next.delete(id);
         return next;
@@ -497,6 +599,7 @@ export const App: React.FC = () => {
         kernelInfo={kernelInfo}
         authState={authState}
         syncEnabled={syncState.enabled}
+        telemetry={telemetry}
       />
 
       <main className="flex-1 flex flex-col overflow-hidden p-5">
@@ -520,6 +623,9 @@ export const App: React.FC = () => {
             }}
             onBulkEdit={(ids) => setBulkEditIds(ids)}
             onOpenCookies={(p) => setCookieProfile(p)}
+            onOpenVault={(p) => setVaultProfile(p)}
+            onExportBundle={(id) => void handleExportProfileBundle(id)}
+            onImportBundle={() => void handleImportProfileBundle()}
             onTileWindows={() => void handleTileWindows()}
             onCloneProfile={handleCloneProfile}
             onDeleteProfiles={handleDeleteProfiles}
@@ -538,6 +644,7 @@ export const App: React.FC = () => {
           <ProxiesPage
             proxies={proxies}
             checkingIds={checkingProxyIds}
+            rotatingIds={rotatingProxyIds}
             onAddProxy={() => {
               setEditingProxy(null);
               setProxyModalOpen(true);
@@ -548,6 +655,7 @@ export const App: React.FC = () => {
             }}
             onDeleteProxy={handleDeleteProxy}
             onCheckProxy={handleCheckProxy}
+            onRotateProxyIp={(id) => void handleRotateProxyIp(id)}
             onCheckAllProxies={handleCheckAllProxies}
           />
         )}
@@ -555,9 +663,12 @@ export const App: React.FC = () => {
         {activeTab === 'extensions' && (
           <ExtensionsPage
             extensions={extensions}
+            groups={groups}
+            profiles={profiles}
             onPickAndAdd={handlePickAndAddExtension}
             onAddFromPath={handleAddExtensionFromPath}
             onToggle={handleToggleExtension}
+            onSetScope={handleSetExtensionScope}
             onDelete={handleDeleteExtension}
           />
         )}
@@ -650,6 +761,14 @@ export const App: React.FC = () => {
           toast(`Imported & encrypted ${count} cookie(s)`, 'success');
           void window.ghostApi.listProfiles().then(setProfiles);
         }}
+        onCopyText={handleCopyText}
+      />
+
+      <VaultModal
+        open={Boolean(vaultProfile)}
+        profile={vaultProfile}
+        onClose={() => setVaultProfile(null)}
+        onSave={handleSaveAccountVault}
         onCopyText={handleCopyText}
       />
 

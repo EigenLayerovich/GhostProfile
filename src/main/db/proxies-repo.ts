@@ -10,6 +10,8 @@ interface ProxyRow {
   port: number;
   username: string;
   password: string;
+  rotation_url?: string;
+  expires_at?: string | null;
   status: 'unchecked' | 'online' | 'offline';
   latency_ms: number | null;
   external_ip: string | null;
@@ -33,6 +35,8 @@ function mapProxy(row: ProxyRow): ProxyRecord {
     port: row.port,
     username: row.username,
     password: decryptSecretField(row.password),
+    rotationUrl: row.rotation_url ?? '',
+    expiresAt: row.expires_at ?? null,
     status: row.status,
     latencyMs: row.latency_ms,
     externalIp: row.external_ip,
@@ -74,8 +78,8 @@ export function createProxy(input: ProxyInput): ProxyRecord {
 
   db.prepare(
     `INSERT INTO proxies (
-      id, name, protocol, host, port, username, password, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)`
+      id, name, protocol, host, port, username, password, rotation_url, expires_at, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)`
   ).run(
     id,
     name,
@@ -84,6 +88,8 @@ export function createProxy(input: ProxyInput): ProxyRecord {
     port,
     input.username ?? '',
     encryptSecretField(input.password ?? ''),
+    (input.rotationUrl ?? '').trim(),
+    input.expiresAt ?? null,
     now,
     now
   );
@@ -103,12 +109,15 @@ export function updateProxy(id: string, input: Partial<ProxyInput>): ProxyRecord
   const name = (input.name ?? existing.name).trim();
   const username = input.username !== undefined ? input.username : existing.username;
   const password = input.password !== undefined ? input.password : existing.password;
+  const rotationUrl = input.rotationUrl !== undefined ? input.rotationUrl.trim() : existing.rotationUrl;
+  const expiresAt = input.expiresAt !== undefined ? input.expiresAt : existing.expiresAt;
 
   db.prepare(
     `UPDATE proxies SET
-      name = ?, protocol = ?, host = ?, port = ?, username = ?, password = ?, updated_at = ?
+      name = ?, protocol = ?, host = ?, port = ?, username = ?, password = ?,
+      rotation_url = ?, expires_at = ?, updated_at = ?
      WHERE id = ?`
-  ).run(name, protocol, host, port, username, encryptSecretField(password), now, id);
+  ).run(name, protocol, host, port, username, encryptSecretField(password), rotationUrl, expiresAt, now, id);
 
   return getProxyById(id)!;
 }

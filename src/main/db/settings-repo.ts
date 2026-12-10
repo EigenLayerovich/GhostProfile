@@ -13,6 +13,9 @@ const SETTING_KEYS = [
   'stealthNoCdpMode',
   'verifyProxyBeforeLaunch',
   'updateFeedUrl',
+  'batchLaunchDelayMs',
+  'ramWarningThresholdPercent',
+  'proxyHealthCheckIntervalMin',
 ] as const;
 
 export function getSettings(): AppSettings {
@@ -35,6 +38,15 @@ export function getSettings(): AppSettings {
     stealthNoCdpMode: (map.get('stealthNoCdpMode') ?? 'true') === 'true',
     verifyProxyBeforeLaunch: (map.get('verifyProxyBeforeLaunch') ?? 'true') === 'true',
     updateFeedUrl: map.get('updateFeedUrl') ?? '',
+    batchLaunchDelayMs: Math.max(0, Number(map.get('batchLaunchDelayMs') ?? '1500') || 0),
+    ramWarningThresholdPercent: Math.min(
+      98,
+      Math.max(50, Number(map.get('ramWarningThresholdPercent') ?? '85') || 85)
+    ),
+    proxyHealthCheckIntervalMin: Math.max(
+      0,
+      Number(map.get('proxyHealthCheckIntervalMin') ?? '0') || 0
+    ),
   };
 }
 
